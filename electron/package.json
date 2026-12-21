@@ -1,0 +1,60 @@
+{
+  "name": "snowpilot-desktop",
+  "productName": "SnowPilot",
+  "version": "1.0.0",
+  "description": "Standalone Windows desktop app for SnowPilot (Roblox Studio & Blender 3D AI Workspace)",
+  "main": "main.cjs",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.snowpilot.desktop",
+    "productName": "SnowPilot",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "icon.png",
+      "app/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SnowPilot",
+      "artifactName": "SnowPilot-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "SnowPilot-Portable-${version}.exe"
+    }
+  }
+}

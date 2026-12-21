@@ -1,0 +1,48 @@
+name: Build Windows Desktop App (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies & build UI
+        run: |
+          npm install
+          npm run build
+
+      - name: Bundle backend server & assets for Electron
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path electron/app/public/plugins | Out-Null
+          npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=electron/app/server.mjs
+          Copy-Item -Recurse -Force dist electron/app/dist
+          Copy-Item -Recurse -Force public/plugins/* electron/app/public/plugins/
+          Copy-Item -Force public/pwa-512x512.png electron/icon.png
+          Set-Content -Path electron/app/package.json -Value '{ "type": "module" }'
+
+      - name: Install Electron dependencies & build Windows .exe
+        working-directory: electron
+        run: |
+          npm install
+          npm run dist
+
+      - name: Upload Windows installers (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnowPilot-Windows-App
+          path: |
+            electron/release/*.exe
+          if-no-files-found: error

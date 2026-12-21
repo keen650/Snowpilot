@@ -1,0 +1,6 @@
+{
+  "name": "SnowPilot",
+  "description": "Modern AI studio workspace for Roblox Studio and Blender 3D with multi-provider API key support (Gemini, GPT, Claude) and downloadable plugins.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
