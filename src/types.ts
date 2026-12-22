@@ -62,6 +62,28 @@ export interface ImageAttachment {
   previewUrl: string;
 }
 
+export type MediaKind = "image" | "video";
+
+export interface MediaAttachment {
+  id: string;
+  kind: MediaKind;
+  name: string;
+  mime: string;
+  size: number; // bytes
+  data: string; // base64 without prefix
+  previewUrl: string; // data URL or object URL for instant preview
+}
+
+export interface SavedMediaAttachment {
+  id?: string;
+  kind: MediaKind;
+  name: string;
+  mime: string;
+  size?: number;
+  previewUrl: string;
+  ephemeral?: boolean; // true when large media wasn't persisted to localStorage
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -75,6 +97,7 @@ export interface ChatMessage {
     mime: string;
     previewUrl: string;
   };
+  attachments?: SavedMediaAttachment[];
   error?: boolean;
 }
 

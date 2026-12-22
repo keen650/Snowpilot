@@ -97,7 +97,34 @@ export function loadChats(): ChatThread[] {
 }
 
 export function saveChats(chats: ChatThread[]): void {
-  saveJson(KEYS.chats, chats);
+  const MAX_PERSISTED_DATA_URL_LEN = 450_000;
+  const sanitized = chats.map((chat) => ({
+    ...chat,
+    messages: chat.messages.map((msg) => {
+      if (!msg.attachments || msg.attachments.length === 0) return msg;
+      return {
+        ...msg,
+        attachments: msg.attachments.map((att) => {
+          const isBlobUrl = att.previewUrl.startsWith("blob:");
+          const tooLarge =
+            att.kind === "video" ||
+            isBlobUrl ||
+            att.previewUrl.length > MAX_PERSISTED_DATA_URL_LEN;
+          if (!tooLarge) return att;
+          return {
+            id: att.id,
+            kind: att.kind,
+            name: att.name,
+            mime: att.mime,
+            size: att.size,
+            previewUrl: "",
+            ephemeral: true,
+          };
+        }),
+      };
+    }),
+  }));
+  saveJson(KEYS.chats, sanitized);
 }
 
 export function loadSettings(): AppSettings {

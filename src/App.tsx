@@ -35,7 +35,7 @@ import type {
   ChatThread,
   CreditWallet,
   DailyUsage,
-  ImageAttachment,
+  MediaAttachment,
   McpServerConfig,
   McpServerId,
   ProjectFolder,
@@ -407,7 +407,7 @@ export default function App() {
   const sendMessage = useCallback(
     async (
       text: string,
-      image?: ImageAttachment,
+      attachments?: MediaAttachment[],
       overrideTarget?: TargetTool,
       targetChat?: ChatThread
     ) => {
@@ -435,8 +435,17 @@ export default function App() {
         content: text,
         createdAt: Date.now(),
         target: effectiveTarget,
-        ...(image
-          ? { image: { name: image.name, mime: image.mime, previewUrl: image.previewUrl } }
+        ...(attachments && attachments.length > 0
+          ? {
+              attachments: attachments.map((a) => ({
+                id: a.id,
+                kind: a.kind,
+                name: a.name,
+                mime: a.mime,
+                size: a.size,
+                previewUrl: a.previewUrl,
+              })),
+            }
           : {}),
       };
 
@@ -486,7 +495,16 @@ export default function App() {
             messages: updatedHistory
               .filter((m) => !m.error)
               .map((m) => ({ role: m.role, content: m.content })),
-            ...(image ? { image: { mime: image.mime, data: image.data } } : {}),
+            ...(attachments && attachments.length > 0
+              ? {
+                  attachments: attachments.map((a) => ({
+                    kind: a.kind,
+                    mime: a.mime,
+                    data: a.data,
+                    name: a.name,
+                  })),
+                }
+              : {}),
           }),
         });
 
@@ -1366,8 +1384,8 @@ export default function App() {
                   prev.map((c) => (c.id === activeChat.id ? { ...c, target } : c))
                 );
               }}
-              onSendMessage={(text, image, overrideTarget) =>
-                sendMessage(text, image, overrideTarget)
+              onSendMessage={(text, media, overrideTarget) =>
+                sendMessage(text, media, overrideTarget)
               }
               onSendToRoblox={(code, label) =>
                 sendToRobloxBridge("run_luau", { source: code, label }, label)

@@ -180,9 +180,22 @@ interface ChatTurn {
   content: string;
 }
 
-interface ImageInput {
+interface MediaInput {
+  kind: "image" | "video";
   mime: string;
   data: string;
+  name?: string;
+}
+
+const ALLOWED_IMAGE_MIME = /^image\/(png|jpeg|jpg|webp|gif)$/i;
+const ALLOWED_VIDEO_MIME = /^video\/(mp4|webm|quicktime|mpeg|ogg)$/i;
+const MAX_MEDIA_ATTACHMENTS = 6;
+const MAX_MEDIA_TOTAL_BASE64_BYTES = 28 * 1024 * 1024; // ~21MB raw media across all attachments
+
+function normalizeMime(mime: string): string {
+  const clean = mime.trim().toLowerCase().split(";")[0];
+  if (clean === "image/jpg") return "image/jpeg";
+  return clean;
 }
 
 async function callGemini(
@@ -191,7 +204,7 @@ async function callGemini(
   system: string,
   messages: ChatTurn[],
   reasoning: string,
-  image?: ImageInput
+  attachments: MediaInput[] = []
 ): Promise<string> {
   const ai = createGeminiClient(apiKey);
   const targetModel = model || "gemini-helium";
@@ -205,6 +218,17 @@ async function callGemini(
         ? "medium"
         : undefined;
 
+  const mediaBlocks: Array<
+    | { type: "image"; mime_type: string; data: string }
+    | { type: "video"; mime_type: string; data: string }
+  > = attachments
+    .filter((a) => a?.data && a?.mime)
+    .map((a) =>
+      a.kind === "video"
+        ? { type: "video" as const, mime_type: a.mime, data: a.data }
+        : { type: "image" as const, mime_type: a.mime, data: a.data }
+    );
+
   const isMultiTurn = messages.length > 1;
   const inputPayload = isMultiTurn
     ? messages.map((m, idx) => {
@@ -212,24 +236,18 @@ async function callGemini(
         const contentBlocks: Array<
           | { type: "text"; text: string }
           | { type: "image"; mime_type: string; data: string }
+          | { type: "video"; mime_type: string; data: string }
         > = [{ type: "text", text: m.content }];
-        if (isLastUser && image?.data && image?.mime) {
-          contentBlocks.unshift({
-            type: "image",
-            mime_type: image.mime,
-            data: image.data,
-          });
+        if (isLastUser && mediaBlocks.length > 0) {
+          contentBlocks.unshift(...mediaBlocks);
         }
         return {
           type: m.role === "assistant" ? ("model_output" as const) : ("user_input" as const),
           content: contentBlocks,
         };
       })
-    : image?.data && image?.mime
-      ? [
-          { type: "image" as const, mime_type: image.mime, data: image.data },
-          { type: "text" as const, text: messages[0]?.content || "" },
-        ]
+    : mediaBlocks.length > 0
+      ? [...mediaBlocks, { type: "text" as const, text: messages[0]?.content || "" }]
       : messages[0]?.content || "";
 
   const interaction = await ai.interactions.create({
@@ -281,22 +299,30 @@ async function callOpenAICompat(
   model: string,
   system: string,
   messages: ChatTurn[],
-  image?: ImageInput
+  attachments: MediaInput[] = []
 ): Promise<string> {
   const url = ALLOWED_OPENAI_COMPAT[provider];
   const lastIdx = messages.length - 1;
+  const images = attachments.filter((a) => a.kind === "image" && a.data && a.mime);
+  const videos = attachments.filter((a) => a.kind === "video");
   const formatted = [
     { role: "system", content: system },
     ...messages.map((m, i) => {
-      if (image?.data && image?.mime && i === lastIdx && m.role === "user") {
+      if ((images.length > 0 || videos.length > 0) && i === lastIdx && m.role === "user") {
+        const videoNote =
+          videos.length > 0
+            ? `\n\n[Note: User also attached ${videos.length} video file(s): ${videos
+                .map((v) => v.name || v.mime)
+                .join(", ")}. This provider does not accept inline video; switch to Google Gemini for direct video analysis.]`
+            : "";
         return {
           role: "user",
           content: [
-            { type: "text", text: m.content },
-            {
+            { type: "text", text: m.content + videoNote },
+            ...images.map((img) => ({
               type: "image_url",
-              image_url: { url: `data:${image.mime};base64,${image.data}` },
-            },
+              image_url: { url: `data:${img.mime};base64,${img.data}` },
+            })),
           ],
         };
       }
@@ -329,19 +355,27 @@ async function callAnthropic(
   model: string,
   system: string,
   messages: ChatTurn[],
-  image?: ImageInput
+  attachments: MediaInput[] = []
 ): Promise<string> {
   const lastIdx = messages.length - 1;
+  const images = attachments.filter((a) => a.kind === "image" && a.data && a.mime);
+  const videos = attachments.filter((a) => a.kind === "video");
   const formatted = messages.map((m, i) => {
-    if (image?.data && image?.mime && i === lastIdx && m.role === "user") {
+    if ((images.length > 0 || videos.length > 0) && i === lastIdx && m.role === "user") {
+      const videoNote =
+        videos.length > 0
+          ? `\n\n[Note: User also attached ${videos.length} video file(s): ${videos
+              .map((v) => v.name || v.mime)
+              .join(", ")}. This provider does not accept inline video; switch to Google Gemini for direct video analysis.]`
+          : "";
       return {
         role: "user",
         content: [
-          {
+          ...images.map((img) => ({
             type: "image",
-            source: { type: "base64", media_type: image.mime, data: image.data },
-          },
-          { type: "text", text: m.content },
+            source: { type: "base64", media_type: img.mime, data: img.data },
+          })),
+          { type: "text", text: m.content + videoNote },
         ],
       };
     }
@@ -376,7 +410,7 @@ async function callAnthropic(
 // ---------------------------------------------------------------------------
 const app = express();
 app.disable("x-powered-by");
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "38mb" }));
 
 // Check server-configured AI availability without exposing any secret values
 app.get("/api/config", (_req, res) => {
@@ -426,13 +460,48 @@ app.post("/api/chat", async (req, res) => {
       return;
     }
 
-    let image: ImageInput | undefined;
-    if (body.image && typeof body.image.data === "string" && typeof body.image.mime === "string") {
-      if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(body.image.mime)) {
-        image = {
-          mime: body.image.mime,
-          data: body.image.data,
-        };
+    const attachments: MediaInput[] = [];
+    let totalBase64Len = 0;
+
+    if (Array.isArray(body.attachments)) {
+      if (body.attachments.length > MAX_MEDIA_ATTACHMENTS) {
+        res.status(400).json({ error: `Attach up to ${MAX_MEDIA_ATTACHMENTS} photos or videos per message.` });
+        return;
+      }
+      for (const rawAtt of body.attachments) {
+        if (!rawAtt || typeof rawAtt.data !== "string" || typeof rawAtt.mime !== "string") continue;
+        const mime = normalizeMime(rawAtt.mime);
+        const isImg = ALLOWED_IMAGE_MIME.test(mime);
+        const isVid = ALLOWED_VIDEO_MIME.test(mime);
+        if (!isImg && !isVid) {
+          res.status(400).json({
+            error: `Unsupported file type "${rawAtt.mime}". Upload PNG, JPG, WebP, GIF, MP4, WebM, or MOV.`,
+          });
+          return;
+        }
+        const cleanData = rawAtt.data.trim();
+        totalBase64Len += cleanData.length;
+        if (totalBase64Len > MAX_MEDIA_TOTAL_BASE64_BYTES) {
+          res.status(413).json({
+            error: "Attached photos/videos are too large together. Keep total uploads under ~20 MB per message.",
+          });
+          return;
+        }
+        attachments.push({
+          kind: isVid ? "video" : "image",
+          mime,
+          data: cleanData,
+          name: typeof rawAtt.name === "string" ? rawAtt.name.slice(0, 100) : undefined,
+        });
+      }
+    } else if (body.image && typeof body.image.data === "string" && typeof body.image.mime === "string") {
+      const mime = normalizeMime(body.image.mime);
+      if (ALLOWED_IMAGE_MIME.test(mime)) {
+        attachments.push({
+          kind: "image",
+          mime,
+          data: body.image.data.trim(),
+        });
       }
     }
 
@@ -455,7 +524,7 @@ app.post("/api/chat", async (req, res) => {
 
     let text = "";
     if (provider === "google") {
-      text = await callGemini(userApiKey || undefined, model || "gemini-helium", system, messages, reasoning, image);
+      text = await callGemini(userApiKey || undefined, model || "gemini-helium", system, messages, reasoning, attachments);
     } else if (provider === "anthropic") {
       if (!userApiKey) {
         res.status(400).json({ error: "Paste your Anthropic (Claude) API key in AI Accounts to connect." });
@@ -466,14 +535,14 @@ app.post("/api/chat", async (req, res) => {
         model || "claude-sonnet-5-5",
         system,
         messages,
-        image
+        attachments
       );
     } else {
       if (!userApiKey) {
         res.status(400).json({ error: `Paste your ${provider.toUpperCase()} API key in AI Accounts to connect.` });
         return;
       }
-      text = await callOpenAICompat(provider, userApiKey, model, system, messages, image);
+      text = await callOpenAICompat(provider, userApiKey, model, system, messages, attachments);
     }
 
     // Deduct credits only after AI response succeeds
